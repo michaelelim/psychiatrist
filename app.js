@@ -1303,22 +1303,19 @@ function openQrModal() {
   } catch (e) {}
   const el = document.createElement('div')
   el.id = 'qr-modal'
-  el.className = 'overlay'
+  el.className = 'qr-full'
   el.setAttribute('role', 'dialog')
-  el.setAttribute('aria-label', 'Scan to join')
+  el.setAttribute('aria-label', 'Room QR code')
   el.innerHTML = `
-    <div class="modal qr-card">
-      <div class="kicker">Scan to join room ${esc(code)}</div>
-      <div class="qrbox">${svg}</div>
-      <div class="bigcode">${esc(code)}</div>
-      <p class="hint break">${esc(roomUrl(code))}</p>
-      <button class="btn primary big" data-qr-close>Done</button>
-    </div>`
-  el.addEventListener('click', e => {
-    if (e.target === el || e.target.closest('[data-qr-close]')) closeQrModal()
-  })
+    <div class="kicker">Scan to join room ${esc(code)}</div>
+    <div class="qrbox">${svg || '<div class="qr-fallback">QR unavailable<br><small>Type the room code instead</small></div>'}</div>
+    <div class="bigcode">${esc(code)}</div>
+    <div class="qr-tap">Tap anywhere to close</div>`
+  el.addEventListener('click', () => closeQrModal())
   document.body.appendChild(el)
 }
+
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeQrModal() })
 
 function closeGuessPicker() { $('guess-modal')?.remove() }
 
