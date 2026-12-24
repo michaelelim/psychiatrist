@@ -1,5 +1,5 @@
 import qrcode from './vendor/qrcode.mjs'
-import { DECK, DECK_SIZE, FAMILIES, deckById, shuffled, pickFreshDiagnosis } from './diagnosis.js?v=3'
+import { deckById, pickFreshDiagnosis } from './diagnosis.js?v=3'
 
 /* ------------------------------------------------------------------ */
 /* constants and small helpers                                         */
@@ -73,7 +73,7 @@ function genId() {
 
 function renderHome() {
   document.body.classList.remove('in-room')
-  closeScanner(); closeGuessPicker(); closeQrModal()
+  closeScanner(); closeQrModal()
   if (hostTimer) { clearInterval(hostTimer); hostTimer = null }
   const prefill = (new URLSearchParams(location.search).get('room') || '').toUpperCase()
   lastRenderKey = 'home'
@@ -337,7 +337,7 @@ function joinRoomAsPlayer(prefill) {
     role: 'player', code, name, net,
     snap: null, snapRecvAt: 0, joined: false, hostGone: false, full: false,
     retry: null, selfId: net.myId, lastSnapTime: 0, lastNudge: 0,
-    lastFeedbackAt: 0, guessSelected: null
+    lastFeedbackAt: 0
   }
   savePlayerRecord(code, name, myId)
   net.onSnap(snap => applySnapshot(snap))
@@ -516,7 +516,7 @@ function startRound(choice) {
   st.roundResult = null
   Object.values(st.players).forEach(p => { p.ready = false })
   st.phase = 'reveal'
-  closeGuessPicker(); closeQrModal()
+  closeQrModal()
   setFeedback('')
   broadcast(true); lastRenderKey = ''; render()
 }
@@ -651,7 +651,6 @@ function finalizeBest(winners, noPatients) {
   }
   st.phase = 'scoreboard'
   st.bestDeadline = 0
-  closeGuessPicker()
   if (!winners.length) setFeedback(noPatients ? 'No patients left to award.' : 'No best-patient votes came in, so no bonus this round.')
   lastRenderKey = ''
   broadcast(true); render()
@@ -668,7 +667,7 @@ function abortRound(reason) {
   st.bestVotes = {}; st.bestDeadline = 0; st.roundResult = null
   st.questionCount = 0; st.wrongGuesses = 0
   Object.values(st.players).forEach(p => { p.ready = false })
-  closeGuessPicker(); closeQrModal()
+  closeQrModal()
   setFeedback(reason || 'Round cancelled.')
   lastRenderKey = ''
   broadcast(true); render()
@@ -697,7 +696,7 @@ function endRoom() {
   clearInterval(hostTimer); hostTimer = null
   try { session.wakeLock?.release?.() } catch (e) {}
   session = null
-  closeQrModal(); closeGuessPicker()
+  closeQrModal()
   history.replaceState(null, '', location.pathname)
   renderHome()
 }
@@ -737,12 +736,9 @@ function hostIntent(rawPeerId, msg) {
     if (st.phase === 'reveal') { p.ready = !!msg.ready; broadcast(true); render() }
   } else if (msg.type === 'ask') {
     askNext(peerId, !!msg.pass)
-  } else if (msg.type === 'guess') {
+  } else if (msg.type === 'suggest') {
     if (peerId !== st.psychiatristId || st.phase !== 'questioning') return
-    const diag = deckById(msg.diagnosisId)
-    if (!diag) return
-    closeGuessPicker()
-    st.guessedId = diag.id
+    st.guessedId = null
     st.votes = {}
     st.voteDeadline = Date.now() + GUESS_VOTE_MS
     st.askedPatientId = null
@@ -877,7 +873,7 @@ function render() {
     role: session.role, self: session.selfId, admin: session.adminOpen,
     phase: snap.phase, round: snap.round, players: snap.players,
     psych: snap.psychiatristId, diag: snap.diagnosisId, asked: snap.askedPatientId,
-    q: snap.questionCount, w: snap.wrongGuesses, guessed: snap.guessedId,
+    q: snap.questionCount, w: snap.wrongGuesses,
     votes: [snap.guessVotesIn, snap.guessVotesTotal, snap.guessYes, snap.guessNo],
     best: [snap.bestVotesIn, snap.bestVotesTotal, snap.bestTargets],
     result: snap.roundResult, scores: snap.scores, history: snap.history, fb: snap.feedbackAt
@@ -885,7 +881,6 @@ function render() {
   if (key !== lastRenderKey) {
     lastRenderKey = key
     app.innerHTML = roomHtml(snap)
-    if (snap.phase !== 'questioning') closeGuessPicker()
     if (session.role === 'host' && snap.phase !== 'lobby') closeQrModal()
   } else {
     // still refresh the small live counters that are not part of the key
@@ -893,7 +888,6 @@ function render() {
     if (tiny) tiny.textContent = ''
   }
   updateClocks(snap)
-  syncGuessPicker(snap)
   if (document.body.dataset.inroom !== '1') document.body.dataset.inroom = '1'
 }
 
@@ -1096,7 +1090,8 @@ function questioningHtml(snap) {
           <button class="btn accent big" data-action="ask">${asked ? '🔁 Ask someone else' : '🗣️ Ask a patient'}</button>
           ${asked ? `<button class="btn ghost" data-action="ask-other">Skip to another patient (no cost)</button>` : ''}
         </div>
-        <button class="btn primary big" data-action="open-guess">💡 Make a diagnosis</button>
+        <button class="btn primary big" data-action="suggest">🗣️ I have a diagnosis</button>
+        <p class="hint">Say your diagnosis out loud, then tap the button so the patients can vote on it.</p>
         <button class="btn ghost small" data-action="give-up">Give up and reveal</button>
       </div>`
   }
@@ -1124,22 +1119,21 @@ function questioningHtml(snap) {
 function diagnosisVoteHtml(snap) {
   const selfId = session.selfId
   const isPsych = snap.psychiatristId === selfId
-  const guessed = deckById(snap.guessedId)
   const yes = snap.guessYes, no = snap.guessNo
   const tally = `<div class="tally"><span class="yes">👍 Right ${yes}</span><span class="no">👎 Wrong ${no}</span><span class="count">${snap.guessVotesIn}/${snap.guessVotesTotal} voted</span></div>`
   if (isPsych) {
     return `
       <div class="card hero psych">
         <div class="kicker">Your diagnosis</div>
-        <h2 class="diag-title">${esc(guessed?.title || '')}</h2>
-        <p>The patients are voting on whether you got it right.</p>
+        <h2>Did you get it right?</h2>
+        <p>You said your diagnosis out loud. The patients are voting on whether it is correct.</p>
         ${tally}
         <div class="clockline">⏱ <strong data-clock="guess">0:30</strong></div>
       </div>`
   }
   // Player: has this player voted? We cannot know own vote from snapshot, so local state remembers it.
   const myVote = session.myVote
-  if (myVote && myVote.guessRound === snap.round && myVote.guessedId === snap.guessedId) {
+  if (myVote && myVote.guessRound === snap.round) {
     return `
       <div class="card hero">
         <div class="kicker">You voted</div>
@@ -1150,9 +1144,9 @@ function diagnosisVoteHtml(snap) {
   }
   return `
     <div class="card hero">
-      <div class="kicker">${esc(snap.players.find(p => p.id === snap.psychiatristId)?.name || 'The psychiatrist')} suggests…</div>
-      <h2 class="diag-title">${esc(guessed?.title || '')}</h2>
-      <p>Is that the diagnosis everyone was given?</p>
+      <div class="kicker">${esc(snap.players.find(p => p.id === snap.psychiatristId)?.name || 'The psychiatrist')} has a diagnosis</div>
+      <h2>Did they get it right?</h2>
+      <p>Listen to what the psychiatrist just said out loud. Does it match the diagnosis you were given?</p>
       <div class="btnrow">
         <button class="btn accent big" data-action="guess-vote" data-right="1">👍 That’s right</button>
         <button class="btn big" data-action="guess-vote" data-right="0">👎 Not quite</button>
@@ -1317,75 +1311,6 @@ function openQrModal() {
 
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeQrModal() })
 
-function closeGuessPicker() { $('guess-modal')?.remove() }
-
-function openGuessPicker() {
-  if ($('guess-modal')) return
-  if (session.role === 'player' && !(session.snap?.phase === 'questioning' && session.snap?.psychiatristId === session.selfId)) return
-  session.guessSelected = null
-  const el = document.createElement('div')
-  el.id = 'guess-modal'
-  el.className = 'overlay'
-  el.setAttribute('role', 'dialog')
-  el.setAttribute('aria-label', 'Suggest a diagnosis')
-  el.innerHTML = `
-    <div class="modal guess-card">
-      <div class="guess-head">
-        <strong>Suggest a diagnosis</strong>
-        <button class="btn ghost small" data-guess-close>Close</button>
-      </div>
-      <p class="hint">The patients will vote on whether you are right. A wrong guess costs 150 points, so think first.</p>
-      <input id="guess-search" type="search" placeholder="Search diagnoses…" autocomplete="off">
-      <div class="guess-list" id="guess-list"></div>
-      <div class="guess-foot">
-        <div class="guess-picked" id="guess-picked">Nothing picked yet</div>
-        <button class="btn primary big" id="guess-confirm" disabled>Suggest this</button>
-      </div>
-    </div>`
-  document.body.appendChild(el)
-  el.addEventListener('click', e => {
-    if (e.target === el || e.target.closest('[data-guess-close]')) closeGuessPicker()
-    const item = e.target.closest('.guess-item')
-    if (item) {
-      session.guessSelected = item.dataset.id
-      el.querySelectorAll('.guess-item').forEach(x => x.classList.toggle('sel', x === item))
-      const d = deckById(session.guessSelected)
-      $('guess-picked').textContent = d ? 'Selected: ' + d.title : 'Nothing picked yet'
-      $('guess-confirm').disabled = !session.guessSelected
-    }
-  })
-  $('guess-confirm').addEventListener('click', () => {
-    if (!session.guessSelected) return
-    const chosen = session.guessSelected
-    closeGuessPicker()
-    sendIntent({ type: 'guess', diagnosisId: chosen })
-  })
-  $('guess-search').addEventListener('input', e => renderGuessList(e.target.value))
-  renderGuessList('')
-  setTimeout(() => $('guess-search')?.focus(), 50)
-}
-
-function renderGuessList(query) {
-  const list = $('guess-list')
-  if (!list) return
-  const q = String(query || '').trim().toLowerCase()
-  const items = DECK.filter(d => !q || d.title.toLowerCase().includes(q) || d.hint.toLowerCase().includes(q) || d.family.toLowerCase().includes(q))
-  if (!items.length) { list.innerHTML = '<p class="hint">No diagnosis matches that. Try another word.</p>'; return }
-  let html = '', lastFamily = ''
-  items.forEach(d => {
-    if (d.family !== lastFamily) { html += `<div class="guess-family">${esc(d.family)}</div>`; lastFamily = d.family }
-    html += `<button class="guess-item ${session.guessSelected === d.id ? 'sel' : ''}" data-id="${esc(d.id)}" type="button">${esc(d.title)}</button>`
-  })
-  list.innerHTML = html
-}
-
-function syncGuessPicker(snap) {
-  const el = $('guess-modal')
-  if (!el) return
-  const playing = session.role === 'host' || session.snap
-  if (!playing || snap.phase !== 'questioning' || snap.psychiatristId !== session.selfId) closeGuessPicker()
-}
-
 /* ------------------------------------------------------------------ */
 /* actions                                                             */
 /* ------------------------------------------------------------------ */
@@ -1413,7 +1338,7 @@ function handleAction(action, el) {
     }
     session?.net?.close()
     session = null
-    closeQrModal(); closeGuessPicker()
+    closeQrModal()
     history.replaceState(null, '', location.pathname)
     renderHome(); return
   }
@@ -1445,8 +1370,8 @@ function handleAction(action, el) {
     sendIntent({ type: 'ask' })
   } else if (action === 'ask-other') {
     sendIntent({ type: 'ask', pass: true })
-  } else if (action === 'open-guess') {
-    openGuessPicker()
+  } else if (action === 'suggest') {
+    sendIntent({ type: 'suggest' })
   } else if (action === 'give-up') {
     if (window.confirm('Give up and reveal the diagnosis? The psychiatrist scores 0 this round.')) sendIntent({ type: 'give_up' })
   } else if (action === 'guess-vote') {
