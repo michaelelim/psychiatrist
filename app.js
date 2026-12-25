@@ -83,7 +83,7 @@ function renderHome() {
         <div class="mark">🛋️</div>
         <div class="kicker">A party game for 2 to 20 players</div>
         <h1>Psychiatrist</h1>
-        <p>Co-op party game for 2 to 20 players. One of you is the psychiatrist; all the patients share the same ridiculous malady, and the psychiatrist has to work out what it is in as few questions as possible. Everyone shares one team score.</p>
+        <p>Co-op party game for 2 to 20 players. One of you is the psychiatrist; all the patients share the same ridiculous ailment, and the psychiatrist has to work out what it is in as few questions as possible. Everyone shares one team score.</p>
       </div>
       <div class="panel">
         <div class="field">
@@ -970,11 +970,11 @@ function lobbyHtml(snap) {
     <div class="card hero">
       <div class="kicker">Room ${esc(snap.code)}</div>
       <h2>${snap.round > 0 ? 'Next round' : 'Everyone in?'}</h2>
-      <p>Co-op party game: one player is the psychiatrist, and <strong>all patients share the same secret malady</strong>. Act it out while the psychiatrist asks questions. Everyone shares one team score.</p>
+      <p>Co-op party game: one player is the psychiatrist, and <strong>all patients share the same secret ailment</strong>. Act it out while the psychiatrist asks questions. Everyone shares one team score.</p>
     </div>
     <div class="card">
       <h3>Players <span class="muted">${conn.length} connected</span></h3>
-      <p class="hint">All patients get the same malady. The group shares one score.</p>
+      <p class="hint">All patients get the same ailment. The group shares one score.</p>
       <div class="pchips">${playerChips(snap, selfId)}</div>
       ${conn.length < 2 ? `<p class="hint">At least 2 players are needed. Share the room code or QR code.</p>` : ''}
       ${isHost ? `
@@ -1034,10 +1034,10 @@ function revealHtml(snap) {
   }
   return `
     <div class="card hero diagnosis">
-      <div class="kicker">Secret malady · shared by all patients</div>
+      <div class="kicker">Secret ailment · shared by all patients</div>
       <h2 class="diag-title">${esc(diag?.title || '')}</h2>
       <p class="diag-hint">${esc(diag?.hint || '')}</p>
-      <p class="hint">Every patient has this exact same malady. Answer the psychiatrist’s questions as this character, and never say the diagnosis out loud.</p>
+      <p class="hint">Every patient has this exact same ailment. Answer the psychiatrist’s questions as this character, and never say the diagnosis out loud.</p>
       ${ready ? `<p class="waiting">✓ You’re ready. Waiting for everyone else…</p>` : `<button class="btn primary big" data-action="toggle-ready">Got it, I’m ready</button>`}
       <p class="hint">${readyCount} of ${total} ready</p>
     </div>`
@@ -1092,7 +1092,7 @@ function questioningHtml(snap) {
       </div>`}
     ${stats}
     <div class="card secret-card">
-      <div class="kicker">Your secret malady · shared by all patients</div>
+      <div class="kicker">Your secret ailment · shared by all patients</div>
       <strong>${esc(diag?.title || '')}</strong>
       <p class="hint">${esc(diag?.hint || '')}</p>
     </div>`
@@ -1163,7 +1163,7 @@ function bestPatientHtml(snap) {
   return `${header}
     <div class="card hero">
       <div class="kicker">Bonus extra · no points</div>
-      <h2>Who played their malady best?</h2>
+      <h2>Who played their ailment best?</h2>
       <p class="hint">Just for fun, no points at stake. Everyone votes, including the psychiatrist. You can’t vote for yourself.</p>
       <div class="vote-grid">
         ${choices.map(p => `<button class="btn vote-btn" data-action="best-vote" data-target="${esc(p.id)}">${esc(p.name)}</button>`).join('')}
