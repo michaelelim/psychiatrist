@@ -302,7 +302,7 @@ function createRoom() {
     diagnosisId: null, usedDiagnoses: [], questionCount: 0, wrongGuesses: 0,
     askedPatientId: null, lastAskedId: null,
     startedAt: 0, stoppedAt: 0,
-    guessedId: null, votes: {}, voteDeadline: 0, voteResult: null,
+    guessedId: null, guessCount: 0, votes: {}, voteDeadline: 0, voteResult: null,
     bestVotes: {}, bestDeadline: 0,
     roundResult: null, history: [], teamScore: 0,
     feedback: '', feedbackAt: 0
@@ -388,7 +388,7 @@ function applySnapshot(snap) {
   if (session.hostGone) session.hostGone = false
   const prevPhase = session.snap?.phase
   if (snap.phase === 'diagnosis_vote' && prevPhase !== 'diagnosis_vote') {
-    session.myVote = { ...(session.myVote || {}), guessRound: null, guessedId: null, right: null }
+    session.myVote = { ...(session.myVote || {}), guessRound: null, guessSeq: null, right: null }
   }
   if (snap.phase === 'best_patient' && prevPhase !== 'best_patient') {
     session.myVote = { ...(session.myVote || {}), bestRound: null, targetId: null }
@@ -451,7 +451,7 @@ function snapshot() {
     askedPatientId: st.askedPatientId,
     elapsedMs: st.startedAt ? Math.max(0, (st.stoppedAt || now) - st.startedAt) : 0,
     elapsedRunning: !!(st.startedAt && !st.stoppedAt && (st.phase === 'questioning' || st.phase === 'diagnosis_vote' || st.phase === 'reveal')),
-    guessedId: st.guessedId,
+    guessedId: st.guessedId, guessSeq: st.guessCount,
     guessRemaining: st.phase === 'diagnosis_vote' ? Math.max(0, st.voteDeadline - now) : 0,
     guessVotesIn: st.phase === 'diagnosis_vote' ? patients.filter(p => (p.id in st.votes)).length : 0,
     guessVotesTotal: patients.length,
@@ -722,6 +722,7 @@ function hostIntent(rawPeerId, msg) {
   } else if (msg.type === 'suggest') {
     if (peerId !== st.psychiatristId || st.phase !== 'questioning') return
     st.guessedId = null
+    st.guessCount = (st.guessCount || 0) + 1
     st.votes = {}
     st.voteDeadline = Date.now() + GUESS_VOTE_MS
     st.askedPatientId = null
@@ -856,7 +857,7 @@ function render() {
     role: session.role, self: session.selfId, admin: session.adminOpen,
     phase: snap.phase, round: snap.round, players: snap.players,
     psych: snap.psychiatristId, diag: snap.diagnosisId, asked: snap.askedPatientId,
-    q: snap.questionCount, w: snap.wrongGuesses,
+    q: snap.questionCount, w: snap.wrongGuesses, guessSeq: snap.guessSeq,
     votes: [snap.guessVotesIn, snap.guessVotesTotal, snap.guessYes, snap.guessNo],
     best: [snap.bestVotesIn, snap.bestVotesTotal, snap.bestTargets],
     result: snap.roundResult, teamScore: snap.teamScore, history: snap.history, fb: snap.feedbackAt
@@ -1115,7 +1116,7 @@ function diagnosisVoteHtml(snap) {
   }
   // Player: has this player voted? We cannot know own vote from snapshot, so local state remembers it.
   const myVote = session.myVote
-  if (myVote && myVote.guessRound === snap.round) {
+  if (myVote && myVote.guessRound === snap.round && myVote.guessSeq === snap.guessSeq) {
     return `
       <div class="card hero">
         <div class="kicker">You voted</div>
@@ -1358,7 +1359,7 @@ function handleAction(action, el) {
     if (window.confirm('Give up and reveal the diagnosis? The psychiatrist scores 0 this round.')) sendIntent({ type: 'give_up' })
   } else if (action === 'guess-vote') {
     const right = el.dataset.right === '1'
-    session.myVote = { guessRound: currentSnap()?.round, guessedId: currentSnap()?.guessedId, right }
+    session.myVote = { guessRound: currentSnap()?.round, guessSeq: currentSnap()?.guessSeq, right }
     sendIntent({ type: 'guess_vote', right })
     lastRenderKey = ''
     render()
