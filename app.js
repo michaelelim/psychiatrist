@@ -83,7 +83,7 @@ function renderHome() {
         <div class="mark">🛋️</div>
         <div class="kicker">A party game for 2 to 20 players</div>
         <h1>Psychiatrist</h1>
-        <p>One of you is the psychiatrist. Everyone else shares the same ridiculous diagnosis, and the psychiatrist has to work out what it is in as few questions as possible.</p>
+        <p>Co-op party game for 2 to 20 players. One of you is the psychiatrist; all the patients share the same ridiculous malady, and the psychiatrist has to work out what it is in as few questions as possible. Everyone shares one team score.</p>
       </div>
       <div class="panel">
         <div class="field">
@@ -285,13 +285,6 @@ function openRoom(code, forcedId) {
 /* host session and round state machine                                */
 /* ------------------------------------------------------------------ */
 
-function newScore() { return { psychiatry: 0, bestPatient: 0 } }
-function ensureScore(st, id) {
-  if (!st.scores[id]) st.scores[id] = { name: st.players[id]?.name || 'Player', ...newScore() }
-  else st.scores[id].name = st.players[id]?.name || st.scores[id].name
-  return st.scores[id]
-}
-
 function createRoom() {
   const name = ($('name')?.value || '').trim() || 'Host'
   saveName(name)
@@ -311,7 +304,7 @@ function createRoom() {
     startedAt: 0, stoppedAt: 0,
     guessedId: null, votes: {}, voteDeadline: 0, voteResult: null,
     bestVotes: {}, bestDeadline: 0,
-    roundResult: null, history: [], scores: { [id]: { name, ...newScore() } },
+    roundResult: null, history: [], teamScore: 0,
     feedback: '', feedbackAt: 0
   }
   net.onIntent((msg, from) => hostIntent(from, msg))
@@ -449,10 +442,6 @@ function snapshot() {
   })).sort((a, b) => (b.isHost ? 1 : 0) - (a.isHost ? 1 : 0) || (b.connected ? 1 : 0) - (a.connected ? 1 : 0) || a.name.localeCompare(b.name))
   const patients = players.filter(p => p.connected && p.id !== st.psychiatristId)
   const voters = players.filter(p => p.connected)
-  const scores = Object.entries(st.scores).map(([id, s]) => ({
-    id, name: st.players[id]?.name || s.name, psychiatry: s.psychiatry, bestPatient: s.bestPatient, total: s.psychiatry + s.bestPatient,
-    connected: !!st.players[id]?.connected
-  })).sort((a, b) => b.total - a.total || a.name.localeCompare(b.name))
   return {
     kind: 'snap', code: st.code, phase: st.phase, round: st.round,
     players, hostId: session.selfId,
@@ -474,7 +463,7 @@ function snapshot() {
     bestVotesTotal: voters.length,
     bestTargets: st.phase === 'best_patient' ? patients.map(p => p.id) : [],
     roundResult: st.roundResult,
-    scores,
+    teamScore: st.teamScore,
     history: st.history.slice(0, 20),
     feedback: st.feedback, feedbackAt: st.feedbackAt
   }
@@ -571,9 +560,9 @@ function completeRound(gaveUp) {
     timeMs: Math.max(0, st.stoppedAt - (st.startedAt || st.stoppedAt)),
     questionCount: st.questionCount, wrongGuesses: st.wrongGuesses,
     psychiatristId: st.psychiatristId, diagnosisId: st.diagnosisId,
-    guessedId: st.guessedId, bestWinners: [], bestBonus: 300
+    guessedId: st.guessedId, bestWinners: []
   }
-  if (!gaveUp) ensureScore(st, st.psychiatristId).psychiatry += score
+  if (!gaveUp) st.teamScore += score
   st.phase = 'best_patient'
   st.bestVotes = {}
   st.askedPatientId = null
@@ -583,7 +572,7 @@ function completeRound(gaveUp) {
     finalizeBest(targets.map(p => p.id), targets.length === 0)
   } else {
     st.bestDeadline = Date.now() + BEST_VOTE_MS
-    setFeedback(gaveUp ? 'The diagnosis is revealed. Now vote for the best patient!' : 'Correct! Now vote for the best patient.')
+    setFeedback(gaveUp ? 'The diagnosis is revealed. Now vote for who played it best (just for fun)!' : 'Correct! Now vote for who played it best (just for fun).')
   }
   broadcast(true); lastRenderKey = ''; render()
 }
@@ -632,11 +621,8 @@ function resolveBest() {
 
 function finalizeBest(winners, noPatients) {
   const st = session.state
-  const bonus = 300
-  winners.forEach(id => { ensureScore(st, id).bestPatient += bonus })
   if (st.roundResult) {
     st.roundResult.bestWinners = winners
-    st.roundResult.bestBonus = bonus
     const diag = deckById(st.diagnosisId)
     st.history.unshift({
       round: st.round, at: Date.now(),
@@ -646,12 +632,11 @@ function finalizeBest(winners, noPatients) {
       questionCount: st.roundResult.questionCount, wrongGuesses: st.roundResult.wrongGuesses,
       timeMs: st.roundResult.timeMs, score: st.roundResult.score,
       bestWinners: winners.slice(), bestWinnerNames: winners.map(id => st.players[id]?.name || 'Player'),
-      bestBonus: winners.length ? bonus : 0
     })
   }
   st.phase = 'scoreboard'
   st.bestDeadline = 0
-  if (!winners.length) setFeedback(noPatients ? 'No patients left to award.' : 'No best-patient votes came in, so no bonus this round.')
+  if (!winners.length) setFeedback(noPatients ? 'No patients left to award.' : 'No best-patient votes came in this round.')
   lastRenderKey = ''
   broadcast(true); render()
 }
@@ -716,10 +701,8 @@ function hostIntent(rawPeerId, msg) {
     }
     if (!p) {
       p = st.players[peerId] = { name, connected: true, isHost: false, ready: false, lastSeen: Date.now() }
-      ensureScore(st, peerId)
     } else {
       p.name = name; p.connected = true
-      if (st.scores[peerId]) st.scores[peerId].name = name
     }
     p.lastSeen = Date.now()
     session.net.sendSnap(snapshot(), peerId)
@@ -876,7 +859,7 @@ function render() {
     q: snap.questionCount, w: snap.wrongGuesses,
     votes: [snap.guessVotesIn, snap.guessVotesTotal, snap.guessYes, snap.guessNo],
     best: [snap.bestVotesIn, snap.bestVotesTotal, snap.bestTargets],
-    result: snap.roundResult, scores: snap.scores, history: snap.history, fb: snap.feedbackAt
+    result: snap.roundResult, teamScore: snap.teamScore, history: snap.history, fb: snap.feedbackAt
   })
   if (key !== lastRenderKey) {
     lastRenderKey = key
@@ -948,13 +931,11 @@ function playerChips(snap, selfId, opts = {}) {
   }).join('')
 }
 
-function scoreTable(snap) {
-  return `<table class="scores">
-    <thead><tr><th>Player</th><th>Psychiatry</th><th>Best patient</th><th>Total</th></tr></thead>
-    <tbody>${snap.scores.map(s => `<tr class="${s.connected ? '' : 'off'}">
-      <td>${esc(s.name)}</td><td>${s.psychiatry}</td><td>${s.bestPatient}</td><td><strong>${s.total}</strong></td>
-    </tr>`).join('')}</tbody>
-  </table>`
+function teamScoreCard(snap) {
+  return `<div class="team-score">
+    <span>Shared team score</span>
+    <strong>${snap.teamScore}</strong>
+  </div>`
 }
 
 function roundSummary(snap, opts = {}) {
@@ -973,8 +954,8 @@ function roundSummary(snap, opts = {}) {
         <div><span>Questions</span><strong>${r.questionCount}</strong></div>
         <div><span>Wrong guesses</span><strong>${r.wrongGuesses}</strong></div>
         <div><span>Time</span><strong>${fmtTime(r.timeMs)}</strong></div>
-        <div><span>Round score</span><strong>${r.score}</strong></div>
-        <div><span>Best patient</span><strong>${winners.length ? esc(winners.join(', ')) : '—'}</strong></div>
+        <div><span>Round score</span><strong>+${r.score}</strong></div>
+        <div><span>Best patient (no points)</span><strong>${winners.length ? esc(winners.join(', ')) : '—'}</strong></div>
       </div>
     </div>`
 }
@@ -989,10 +970,11 @@ function lobbyHtml(snap) {
     <div class="card hero">
       <div class="kicker">Room ${esc(snap.code)}</div>
       <h2>${snap.round > 0 ? 'Next round' : 'Everyone in?'}</h2>
-      <p>One player is the psychiatrist. Everyone else gets the same secret diagnosis and acts it out while the psychiatrist asks questions.</p>
+      <p>Co-op party game: one player is the psychiatrist, and <strong>all patients share the same secret malady</strong>. Act it out while the psychiatrist asks questions. Everyone shares one team score.</p>
     </div>
     <div class="card">
       <h3>Players <span class="muted">${conn.length} connected</span></h3>
+      <p class="hint">All patients get the same malady. The group shares one score.</p>
       <div class="pchips">${playerChips(snap, selfId)}</div>
       ${conn.length < 2 ? `<p class="hint">At least 2 players are needed. Share the room code or QR code.</p>` : ''}
       ${isHost ? `
@@ -1052,10 +1034,10 @@ function revealHtml(snap) {
   }
   return `
     <div class="card hero diagnosis">
-      <div class="kicker">Secret diagnosis · only patients see this</div>
+      <div class="kicker">Secret malady · shared by all patients</div>
       <h2 class="diag-title">${esc(diag?.title || '')}</h2>
       <p class="diag-hint">${esc(diag?.hint || '')}</p>
-      <p class="hint">Answer the psychiatrist’s questions as this character. Never say the diagnosis out loud.</p>
+      <p class="hint">Every patient has this exact same malady. Answer the psychiatrist’s questions as this character, and never say the diagnosis out loud.</p>
       ${ready ? `<p class="waiting">✓ You’re ready. Waiting for everyone else…</p>` : `<button class="btn primary big" data-action="toggle-ready">Got it, I’m ready</button>`}
       <p class="hint">${readyCount} of ${total} ready</p>
     </div>`
@@ -1110,7 +1092,7 @@ function questioningHtml(snap) {
       </div>`}
     ${stats}
     <div class="card secret-card">
-      <div class="kicker">Your secret diagnosis</div>
+      <div class="kicker">Your secret malady · shared by all patients</div>
       <strong>${esc(diag?.title || '')}</strong>
       <p class="hint">${esc(diag?.hint || '')}</p>
     </div>`
@@ -1172,7 +1154,7 @@ function bestPatientHtml(snap) {
     const name = snap.players.find(p => p.id === votedFor)?.name || '—'
     return `${header}
       <div class="card hero">
-        <div class="kicker">Best patient vote</div>
+        <div class="kicker">Best patient · just for fun</div>
         <h2>You voted for ${esc(name)}</h2>
         <p class="hint">Waiting for the others… <strong data-clock="best">0:30</strong></p>
       </div>`
@@ -1180,9 +1162,9 @@ function bestPatientHtml(snap) {
   const choices = targets.filter(p => p.id !== selfId)
   return `${header}
     <div class="card hero">
-      <div class="kicker">Best patient vote</div>
-      <h2>Who played their diagnosis best?</h2>
-      <p class="hint">Everyone votes, including the psychiatrist. You can’t vote for yourself.</p>
+      <div class="kicker">Bonus extra · no points</div>
+      <h2>Who played their malady best?</h2>
+      <p class="hint">Just for fun, no points at stake. Everyone votes, including the psychiatrist. You can’t vote for yourself.</p>
       <div class="vote-grid">
         ${choices.map(p => `<button class="btn vote-btn" data-action="best-vote" data-target="${esc(p.id)}">${esc(p.name)}</button>`).join('')}
       </div>
@@ -1194,9 +1176,9 @@ function scoreboardHtml(snap) {
   const isHost = session.role === 'host'
   return `
     ${roundSummary(snap)}
-    <div class="card">
-      <h3>Scoreboard</h3>
-      ${scoreTable(snap)}
+    <div class="card center">
+      ${teamScoreCard(snap)}
+      <p class="hint">Every round adds to one score shared by the whole group. Best patient is just for fun and awards no points.</p>
     </div>
     ${isHost ? `
       <div class="card">

@@ -381,3 +381,7 @@ input.code { text-transform: uppercase; letter-spacing: .18em; font-weight: 800;
   .screen.home { padding-top: 6vh; }
   .btnrow { grid-template-columns: 1fr 1fr; }
 }
+
+.team-score { display: grid; gap: .2rem; justify-items: center; padding: .4rem 0 .8rem; }
+.team-score span { font-size: .78rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); font-weight: 800; }
+.team-score strong { font-size: clamp(2.6rem, 10vw, 4rem); line-height: 1; color: var(--primary); }
